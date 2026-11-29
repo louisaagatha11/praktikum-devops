@@ -10,13 +10,13 @@ def index():
         "service": "sentradigitalbatam",
         "build": build_val,
         "build_id": build_val,
-        "status": "error"
+        "status": "ok"
     })
 
 @app.get("/health")
 def health():
     return jsonify({
-        "status": "error",
+        "status": "ok",
         "detail": "healthy-v3"
     }), 200
 
