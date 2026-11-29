@@ -24,7 +24,7 @@ lint_code() {
   if [ -d hooks ]; then
     skrip+=(hooks/*)
   fi
-  false || return 1
+  shellcheck "${skrip[@]}" || return 1
   python3 -m py_compile src/app.py || return 1
 }
 
