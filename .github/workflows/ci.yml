@@ -41,3 +41,4 @@ jobs:
 
       - name: Build image dan smoke test
         run: ./ci.sh build smoke
+
