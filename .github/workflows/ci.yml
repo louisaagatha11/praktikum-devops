@@ -31,10 +31,11 @@ jobs:
       - name: Lint dan unit test
         run: ./ci.sh lint test
 
-  build-smoke:
+  image:
     needs: lint-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout kode
         uses: actions/checkout@v7
@@ -42,3 +43,23 @@ jobs:
       - name: Build image dan smoke test
         run: ./ci.sh build smoke
 
+      - name: Login ke Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+
+      - name: Push image ke Docker Hub (tag sha-xxxxxxx dan main)
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+        run: |
+          SHORT_SHA=$(git rev-parse --short=7 HEAD)
+          LOCAL_IMAGE="sentra:local"
+          if ! docker image inspect "$LOCAL_IMAGE" >/dev/null 2>&1; then
+            LOCAL_IMAGE=$(docker images --filter "dangling=false" --format "{{.Repository}}:{{.Tag}}" | grep -E "sentra" | head -n 1)
+          fi
+          echo "Image lokal terdeteksi: $LOCAL_IMAGE"
+          docker tag "$LOCAL_IMAGE" "$DOCKERHUB_USERNAME/sentra:sha-$SHORT_SHA"
+          docker tag "$LOCAL_IMAGE" "$DOCKERHUB_USERNAME/sentra:main"
+          docker push "$DOCKERHUB_USERNAME/sentra:sha-$SHORT_SHA"
+          docker push "$DOCKERHUB_USERNAME/sentra:main"
