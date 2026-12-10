@@ -101,25 +101,25 @@ jobs:
             echo "| image | $HASIL_IMAGE |"
             echo ""
             python3 - laporan <<'PY'
-import glob
-import sys
-import xml.etree.ElementTree as ET
+            import glob
+            import sys
+            import xml.etree.ElementTree as ET
 
-berkas = sorted(glob.glob(sys.argv[1] + "/*/*.xml"))
-if not berkas:
-    print("_Tidak ada laporan test._")
-else:
-    print("| Laporan | Test | Gagal | Error | Dilewati |")
-    print("| --- | ---: | ---: | ---: | ---: |")
-    for f in berkas:
-        root = ET.parse(f).getroot()
-        s = root.find("testsuite")
-        s = root if s is None else s
-        nama_lap = f.split("/")[-2]
-        tests = s.get("tests", "0")
-        failures = s.get("failures", "0")
-        errors = s.get("errors", "0")
-        skipped = s.get("skipped", "0")
-        print(f"| {nama_lap} | {tests} | {failures} | {errors} | {skipped} |")
-PY
+            berkas = sorted(glob.glob(sys.argv[1] + "/*/*.xml"))
+            if not berkas:
+                print("_Tidak ada laporan test._")
+            else:
+                print("| Laporan | Test | Gagal | Error | Dilewati |")
+                print("| --- | ---: | ---: | ---: | ---: |")
+                for f in berkas:
+                    root = ET.parse(f).getroot()
+                    s = root.find("testsuite")
+                    s = root if s is None else s
+                    nama_lap = f.split("/")[-2]
+                    tests = s.get("tests", "0")
+                    failures = s.get("failures", "0")
+                    errors = s.get("errors", "0")
+                    skipped = s.get("skipped", "0")
+                    print(f"| {nama_lap} | {tests} | {failures} | {errors} | {skipped} |")
+            PY
           } >> "$GITHUB_STEP_SUMMARY"
