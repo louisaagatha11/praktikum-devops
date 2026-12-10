@@ -92,14 +92,14 @@ jobs:
         run: |
           {
             echo "## Ringkasan Pipeline"
-            echo
+            echo ""
             echo "Event: $GITHUB_EVENT_NAME | Ref: $GITHUB_REF_NAME"
-            echo
+            echo ""
             echo "| Job | Hasil |"
             echo "| --- | --- |"
             echo "| lint-test | $HASIL_TEST |"
             echo "| image | $HASIL_IMAGE |"
-            echo
+            echo ""
             python3 - laporan <<'PY'
 import glob
 import sys
