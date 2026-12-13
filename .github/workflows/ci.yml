@@ -1,181 +1,63 @@
 name: CI
 
 on:
-  push:
-    branches: [main, feat/laporan-test]
-    tags:
-      - "v*"
   pull_request:
-    branches: [main]
-  workflow_dispatch:
-
-permissions:
-  contents: read
+  push:
+    branches:
+      - main
 
 jobs:
-  lint-test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+  unit-dan-coverage:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout kode
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
 
-      - name: Siapkan Python 3.11
-        uses: actions/setup-python@v7
+      - name: Siapkan Python
+        uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
+          cache: pip
 
-      - name: Pasang shellcheck jika belum tersedia
+      - name: Pasang dependensi
         run: |
-          if ! command -v shellcheck >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
-          fi
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Lint dan unit test
-        run: ./ci.sh lint test
+      - name: Unit test dan gerbang coverage
+        run: pytest --cov=src --cov-report=term-missing
 
-      - name: Simpan laporan test
-        if: always()
-        uses: actions/upload-artifact@v7
+  integrasi:
+    runs-on: ubuntu-latest
+    needs: unit-dan-coverage
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v4
+
+      - name: Siapkan Python
+        uses: actions/setup-python@v5
         with:
-          name: laporan-test-py3.11
-          path: laporan-test.xml
-          retention-days: 7
+          python-version: "3.12"
+          cache: pip
 
-  image:
-    needs: lint-test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - name: Checkout kode
-        uses: actions/checkout@v7
-
-      - name: Build image dan smoke test
-        run: ./ci.sh build smoke
-
-      - name: Login ke Docker Hub
-        env:
-          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
-
-      - name: Push image ke Docker Hub (tag sha-xxxxxxx dan main)
-        env:
-          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+      - name: Pasang dependensi
         run: |
-          SHORT_SHA=$(git rev-parse --short=7 HEAD)
-          LOCAL_IMAGE="sentra:local"
-          if ! docker image inspect "$LOCAL_IMAGE" >/dev/null 2>&1; then
-            LOCAL_IMAGE=$(docker images --filter "dangling=false" --format "{{.Repository}}:{{.Tag}}" | grep -E "sentra" | head -n 1)
-          fi
-          echo "Image lokal terdeteksi: $LOCAL_IMAGE"
-          docker tag "$LOCAL_IMAGE" "$DOCKERHUB_USERNAME/sentra:sha-$SHORT_SHA"
-          docker tag "$LOCAL_IMAGE" "$DOCKERHUB_USERNAME/sentra:main"
-          docker push "$DOCKERHUB_USERNAME/sentra:sha-$SHORT_SHA"
-          docker push "$DOCKERHUB_USERNAME/sentra:main"
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
 
-  promote-staging:
-    needs: image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    environment: staging
-    steps:
-      - name: Checkout kode
-        uses: actions/checkout@v7
-
-      - name: Siapkan Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Login ke Docker Hub
+      - name: Integration test ke Redis
         env:
-          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
-
-      - name: Promosikan tag sha-xxxxxxx ke staging
-        env:
-          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
-        run: |
-          SHORT_SHA=$(git rev-parse --short=7 HEAD)
-          SRC_TAG="$DOCKERHUB_USERNAME/sentra:sha-$SHORT_SHA"
-          DST_TAG="$DOCKERHUB_USERNAME/sentra:staging"
-          docker buildx imagetools create -t "$DST_TAG" "$SRC_TAG"
-          docker buildx imagetools inspect "$SRC_TAG"
-          docker buildx imagetools inspect "$DST_TAG"
-
-  release-tag:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout kode
-        uses: actions/checkout@v7
-
-      - name: Siapkan Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Login ke Docker Hub
-        env:
-          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        run: echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
-
-      - name: Push tag versi dan latest ke Docker Hub
-        env:
-          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
-        run: |
-          TAG_NAME="${GITHUB_REF_NAME#v}"
-          SHORT_SHA=$(git rev-parse --short=7 HEAD)
-          SRC_TAG="$DOCKERHUB_USERNAME/sentra:sha-$SHORT_SHA"
-          if ! docker buildx imagetools inspect "$SRC_TAG" >/dev/null 2>&1; then
-            SRC_TAG="$DOCKERHUB_USERNAME/sentra:main"
-          fi
-          echo "Sumber image rilis: $SRC_TAG -> tag $TAG_NAME dan latest"
-          docker buildx imagetools create -t "$DOCKERHUB_USERNAME/sentra:$TAG_NAME" "$SRC_TAG"
-          docker buildx imagetools create -t "$DOCKERHUB_USERNAME/sentra:latest" "$SRC_TAG"
-
-  ringkasan:
-    needs: [lint-test, image]
-    if: always()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Unduh laporan test
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          pattern: laporan-test-*
-          path: laporan
-
-      - name: Tulis ringkasan pada halaman run
-        env:
-          HASIL_TEST: ${{ needs.lint-test.result }}
-          HASIL_IMAGE: ${{ needs.image.result }}
-        run: |
-          {
-            echo "## Ringkasan Pipeline"
-            echo ""
-            echo "Event: $GITHUB_EVENT_NAME | Ref: $GITHUB_REF_NAME"
-            echo ""
-            echo "| Job | Hasil |"
-            echo "| --- | --- |"
-            echo "| lint-test | $HASIL_TEST |"
-            echo "| image | $HASIL_IMAGE |"
-            echo ""
-            echo "| Laporan | Test | Gagal | Error | Dilewati |"
-            echo "| --- | ---: | ---: | ---: | ---: |"
-            found=0
-            for f in laporan/*/*.xml; do
-              [ -f "$f" ] || continue
-              found=1
-              nama_lap=$(basename "$(dirname "$f")")
-              tests=$(sed -n 's/.*tests="\([0-9]*\)".*/\1/p' "$f" | head -n 1)
-              failures=$(sed -n 's/.*failures="\([0-9]*\)".*/\1/p' "$f" | head -n 1)
-              errors=$(sed -n 's/.*errors="\([0-9]*\)".*/\1/p' "$f" | head -n 1)
-              skipped=$(sed -n 's/.*skipped="\([0-9]*\)".*/\1/p' "$f" | head -n 1)
-              echo "| ${nama_lap} | ${tests:-0} | ${failures:-0} | ${errors:-0} | ${skipped:-0} |"
-            done
-            if [ "$found" -eq 0 ]; then
-              echo "_Tidak ada laporan test._"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: 6379
+          REDIS_DB: "15"
+        run: pytest -m integration -v
