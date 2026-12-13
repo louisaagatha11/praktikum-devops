@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main, feat/laporan-test]
+    tags:
+      - "v*"
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -72,6 +74,65 @@ jobs:
           docker tag "$LOCAL_IMAGE" "$DOCKERHUB_USERNAME/sentra:main"
           docker push "$DOCKERHUB_USERNAME/sentra:sha-$SHORT_SHA"
           docker push "$DOCKERHUB_USERNAME/sentra:main"
+
+  promote-staging:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: staging
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v7
+
+      - name: Siapkan Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login ke Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+
+      - name: Promosikan tag sha-xxxxxxx ke staging
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+        run: |
+          SHORT_SHA=$(git rev-parse --short=7 HEAD)
+          SRC_TAG="$DOCKERHUB_USERNAME/sentra:sha-$SHORT_SHA"
+          DST_TAG="$DOCKERHUB_USERNAME/sentra:staging"
+          docker buildx imagetools create -t "$DST_TAG" "$SRC_TAG"
+          docker buildx imagetools inspect "$SRC_TAG"
+          docker buildx imagetools inspect "$DST_TAG"
+
+  release-tag:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v7
+
+      - name: Siapkan Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login ke Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: echo "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+
+      - name: Push tag versi dan latest ke Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME#v}"
+          SHORT_SHA=$(git rev-parse --short=7 HEAD)
+          SRC_TAG="$DOCKERHUB_USERNAME/sentra:sha-$SHORT_SHA"
+          if ! docker buildx imagetools inspect "$SRC_TAG" >/dev/null 2>&1; then
+            SRC_TAG="$DOCKERHUB_USERNAME/sentra:main"
+          fi
+          echo "Sumber image rilis: $SRC_TAG -> tag $TAG_NAME dan latest"
+          docker buildx imagetools create -t "$DOCKERHUB_USERNAME/sentra:$TAG_NAME" "$SRC_TAG"
+          docker buildx imagetools create -t "$DOCKERHUB_USERNAME/sentra:latest" "$SRC_TAG"
 
   ringkasan:
     needs: [lint-test, image]
