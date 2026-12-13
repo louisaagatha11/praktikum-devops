@@ -20,6 +20,3 @@ def test_index_punya_field_wajib():
 
 def test_endpoint_tidak_dikenal_404():
     assert client().get("/tidak-ada").status_code == 404
-
-def test_simulasi_gagal():
-    assert 1 == 2
